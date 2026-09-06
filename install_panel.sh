@@ -133,6 +133,26 @@ main() {
     wget -qO /usr/local/bin/menu "${BIN_URL}?t=$(date +%s)" || { log_error "Error al descargar el binario."; exit 1; }
     chmod +x /usr/local/bin/menu
 
+    log_info "Configurando Monitor y Persistencia de Tráfico en 2do Plano..."
+    cat << 'EOF' > /etc/systemd/system/depwise-monitor.service
+[Unit]
+Description=Depwise Monitor - Limitador de Multilogins y Tráfico Persistente
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/menu --monitor
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+    systemctl daemon-reload
+    systemctl enable depwise-monitor.service > /dev/null 2>&1
+    systemctl restart depwise-monitor.service
+
     echo -e "${GREEN}=================================================="
     echo -e "       INSTALACION COMPLETADA 💎"
     echo -e "=================================================="
@@ -140,7 +160,7 @@ main() {
 
     # Activar Auto-Panel por defecto
     if ! grep -q "menu" /root/.bashrc; then
-        echo "menu" >> /root/.bashrc
+        echo 'if [[ $- == *i* ]]; then menu; fi' >> /root/.bashrc
     fi
 }
 
