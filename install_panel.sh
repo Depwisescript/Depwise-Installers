@@ -62,6 +62,7 @@ main() {
     log_info "Configurando shells válidas del sistema (/etc/shells)..."
     grep -qxF '/bin/false' /etc/shells 2>/dev/null || echo '/bin/false' >> /etc/shells
     grep -qxF '/usr/bin/false' /etc/shells 2>/dev/null || echo '/usr/bin/false' >> /etc/shells
+    mkdir -p /var/lib/depwise
 
     log_info "Verificando Key en la base de datos..."
     KEY_RESPONSE=$(curl -k -L -4 -s -m 10 "${FIREBASE_URL}/keys/${INSTALL_KEY}.json") || true
