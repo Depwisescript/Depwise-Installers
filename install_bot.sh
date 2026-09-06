@@ -20,6 +20,16 @@ if [ "$EUID" -ne 0 ]; then
   exit 1
 fi
 
+# Desactivar diálogos interactivos de needrestart / debconf en Ubuntu 22.04+ y 24.04+
+export DEBIAN_FRONTEND=noninteractive
+export NEEDRESTART_MODE=a
+export NEEDRESTART_SUSPEND=1
+mkdir -p /etc/needrestart/conf.d 2>/dev/null || true
+echo '$nrconf{restart} = "a";' > /etc/needrestart/conf.d/99-depwise.conf 2>/dev/null || true
+if [ -f "/etc/needrestart/needrestart.conf" ]; then
+    sed -i "s/#\$nrconf{restart} = .*/\$nrconf{restart} = 'a';/g" /etc/needrestart/needrestart.conf 2>/dev/null || true
+fi
+
 PROJECT_DIR="/opt/depwise_bot"
 ENV_FILE="$PROJECT_DIR/.env"
 
