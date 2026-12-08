@@ -243,7 +243,6 @@ do_install() {
   local tmp_dir hdr_file
   tmp_dir="$(mktemp -d)"
   hdr_file="${tmp_dir}/headers.txt"
-  trap 'rm -rf "${tmp_dir}"' RETURN
 
   log_info "Descargando binario privado ${bin_file} desde tu servidor maestro..."
   curl -fsSL -m 120 -D "${hdr_file}" \
@@ -264,6 +263,7 @@ do_install() {
   # Stop running services to avoid ETXTBSY before atomic install
   systemctl stop depwise-bot.service depwise-monitor.service depwise.service 2>/dev/null || true
   install -m 0755 "${tmp_dir}/${bin_file}" "${BIN_PATH}"
+  rm -rf "${tmp_dir}"
   ln -sf "${BIN_PATH}" "${MENU_LINK}"
 
   cat > "${ENV_FILE}" <<EOF

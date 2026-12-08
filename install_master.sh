@@ -115,7 +115,6 @@ download_master_binary() {
   local asset_name="depwise-master-linux-${arch}"
   local tmp_dir
   tmp_dir="$(mktemp -d)"
-  trap 'rm -rf "${tmp_dir}"' RETURN
 
   log_info "Consultando último release privado de ${repo} (${asset_name})..."
   local rel_json
@@ -153,6 +152,7 @@ download_master_binary() {
 
   systemctl stop depwise-master.service 2>/dev/null || true
   install -m 0755 "${tmp_dir}/${asset_name}" "${BIN_PATH}"
+  rm -rf "${tmp_dir}"
   log_info "Binario instalado en ${BIN_PATH} (${tag_name})."
 }
 
