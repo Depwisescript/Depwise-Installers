@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Depwise Unified V2 — Instalador Universal para VPS Clientes
+# Depwise Unified V2 — Instalador Único (Panel + Monitor + Bot Telegram integrado)
 # Repo público: Depwise-Installers/install.sh (cero secretos, cero Firebase)
 # ==============================================================================
 set -euo pipefail
@@ -21,6 +21,7 @@ LICENSE_FILE="${CONF_DIR}/license.json"
 DATA_DIR="/var/lib/depwise"
 BIN_PATH="/usr/local/bin/depwise"
 MENU_LINK="/usr/local/bin/menu"
+DEFAULT_MASTER_URL="https://api.depwise.sbs"
 
 require_root() {
   if [[ "${EUID}" -ne 0 ]]; then
@@ -68,7 +69,7 @@ install_base_deps() {
 }
 
 install_services() {
-  local mode="$1"
+  local configure_bot="$1"
 
   cat > /etc/systemd/system/depwise-monitor.service <<EOF
 [Unit]
@@ -93,7 +94,7 @@ EOF
   systemctl enable depwise-monitor.service >/dev/null 2>&1
   systemctl restart depwise-monitor.service
 
-  if [[ "${mode}" == "bot" || "${mode}" == "both" ]]; then
+  if [[ "${configure_bot}" == "true" ]]; then
     cat > /etc/systemd/system/depwise-bot.service <<EOF
 [Unit]
 Description=Depwise Unified Telegram VPN Bot
@@ -130,37 +131,21 @@ do_install() {
   require_root
   suppress_needrestart
 
+  # Single unified mode by default (no split Bot vs Panel prompt!)
   local mode="${INSTALL_MODE:-}"
   local key="${INSTALL_KEY:-}"
-  local master_url="${MASTER_URL:-}"
+  local master_url="${MASTER_URL:-${DEFAULT_MASTER_URL}}"
   local bot_token="${BOT_TOKEN:-}"
   local super_admin="${SUPER_ADMIN:-}"
   local main_domain="${MAIN_DOMAIN:-}"
 
-  if [[ -z "${mode}" ]]; then
-    echo -e "${CYAN}=== DEPWISE UNIFIED V2 — INSTALADOR ===${NC}"
-    echo "1) Bot Telegram + Panel Terminal (Unificado - Recomendado)"
-    echo "2) Solo Panel Terminal (menu)"
-    echo "3) Solo Bot Telegram"
-    echo "4) Solo Agente Multi-Nodo"
-    read -r -p "Selecciona el modo [1-4]: " opt
-    case "${opt}" in
-      1) mode="both" ;;
-      2) mode="panel" ;;
-      3) mode="bot" ;;
-      4) mode="agent" ;;
-      *) log_error "Opción inválida"; exit 1 ;;
-    esac
-  fi
+  echo -e "${CYAN}=== DEPWISE UNIFIED V2 — INSTALADOR ÚNICO ===${NC}"
 
   if [[ -z "${master_url}" ]]; then
-    read -r -p "URL del servidor maestro (ej. https://api.tudominio.com): " master_url
+    read -r -p "URL del servidor maestro [${DEFAULT_MASTER_URL}]: " master_url
+    master_url="${master_url:-${DEFAULT_MASTER_URL}}"
   fi
   master_url="${master_url%/}"
-  if [[ -z "${master_url}" ]]; then
-    log_error "MASTER_URL es obligatorio."
-    exit 1
-  fi
 
   if [[ -z "${key}" ]]; then
     read -r -p "Llave de instalación (Depwise-...): " key
@@ -168,43 +153,30 @@ do_install() {
   key="$(printf '%s' "${key}" | tr -d '\r\n ')"
   validate_key_format "${key}"
 
-  # Preflight architecture check BEFORE burning key!
+  # Preflight architecture check BEFORE activating key
   local arch
   arch="$(detect_arch)"
   install_base_deps
 
-  # Verify master health BEFORE activating key
   log_info "Verificando conectividad con ${master_url}..."
   if ! curl -fsSL -m 10 "${master_url}/health" >/dev/null; then
     log_error "No se pudo conectar con ${master_url}/health. La llave NO fue quemada."
     exit 1
   fi
 
-  # Collect Bot credentials BEFORE activating key (prevents wasting key on cancel)
-  if [[ "${mode}" == "bot" || "${mode}" == "both" ]]; then
-    if [[ -f "${ENV_FILE}" ]]; then
-      # shellcheck disable=SC1090
-      set -a && source "${ENV_FILE}" && set +a
-      bot_token="${bot_token:-${BOT_TOKEN:-}}"
-      super_admin="${super_admin:-${SUPER_ADMIN:-}}"
-    fi
-    if [[ -z "${bot_token}" ]]; then
-      read -r -p "Telegram BOT_TOKEN (@BotFather): " bot_token
-    fi
-    if [[ -z "${super_admin}" ]]; then
-      read -r -p "Telegram ID del Super Admin: " super_admin
-    fi
-    if [[ -z "${bot_token}" || -z "${super_admin}" ]]; then
-      log_error "BOT_TOKEN y SUPER_ADMIN son obligatorios para modo ${mode}."
-      exit 1
-    fi
+  # Load pre-existing bot env if upgrading an existing VPS
+  if [[ -f "${ENV_FILE}" ]]; then
+    # shellcheck disable=SC1090
+    set -a && source "${ENV_FILE}" && set +a
+    bot_token="${bot_token:-${BOT_TOKEN:-}}"
+    super_admin="${super_admin:-${SUPER_ADMIN:-}}"
   fi
 
   local hostname_val pub_ip
   hostname_val="$(hostname 2>/dev/null || echo 'vps')"
   pub_ip="$(curl -fsSL -m 5 https://api.ipify.org 2>/dev/null || echo '')"
 
-  log_info "Activando licencia ${key} (modo: ${mode}, arq: ${arch})..."
+  log_info "Activando licencia ${key} (arq: ${arch})..."
   local payload act_resp
   payload="$(jq -n \
     --arg key "${key}" \
@@ -230,21 +202,21 @@ do_install() {
     exit 1
   fi
 
-  local dl_token bin_file
+  local dl_token bin_file lic_tier
   dl_token="$(echo "${body}" | jq -r '.download_token')"
   bin_file="$(echo "${body}" | jq -r '.binary_file')"
+  lic_tier="$(echo "${body}" | jq -r '.license.tier // "premium"')"
 
   mkdir -p "${CONF_DIR}" "${DATA_DIR}"
   chmod 700 "${CONF_DIR}"
   echo "${body}" | jq '.license' > "${LICENSE_FILE}"
   chmod 600 "${LICENSE_FILE}"
 
-  # Download private binary directly from master VPS with SHA-256 verification
   local tmp_dir hdr_file
   tmp_dir="$(mktemp -d)"
   hdr_file="${tmp_dir}/headers.txt"
 
-  log_info "Descargando binario privado ${bin_file} desde tu servidor maestro..."
+  log_info "Descargando binario unificado ${bin_file}..."
   curl -fsSL -m 120 -D "${hdr_file}" \
     -o "${tmp_dir}/${bin_file}" \
     "${master_url}/api/v1/releases/download?file=${bin_file}&token=${dl_token}"
@@ -255,12 +227,12 @@ do_install() {
     actual_sha="$(sha256sum "${tmp_dir}/${bin_file}" | awk '{print $1}')"
     if [[ "${expected_sha,,}" != "${actual_sha,,}" ]]; then
       log_error "Verificación SHA-256 fallida (esperado ${expected_sha}, obtenido ${actual_sha})."
+      rm -rf "${tmp_dir}"
       exit 1
     fi
     log_info "Integridad SHA-256 verificada correctamente."
   fi
 
-  # Stop running services to avoid ETXTBSY before atomic install
   systemctl stop depwise-bot.service depwise-monitor.service depwise.service 2>/dev/null || true
   install -m 0755 "${tmp_dir}/${bin_file}" "${BIN_PATH}"
   rm -rf "${tmp_dir}"
@@ -278,17 +250,26 @@ EOF
     jq -n --arg d "${main_domain}" '{main_domain:$d}' > /root/depwise_config.json
   fi
 
-  install_services "${mode}"
-  if [[ "${mode}" == "panel" || "${mode}" == "both" ]]; then
-    enable_safe_autopanel
+  local start_bot="false"
+  if [[ "${lic_tier}" != "free" && -n "${bot_token}" && -n "${super_admin}" ]]; then
+    start_bot="true"
   fi
+
+  install_services "${start_bot}"
+  enable_safe_autopanel
 
   echo ""
   log_info "========================================================"
-  log_info " Depwise Unified V2 instalado exitosamente (modo: ${mode})"
-  log_info " Panel Terminal: ejecuta 'menu' o 'depwise panel'"
-  log_info " Actualizar:     ejecuta 'depwise update'"
-  log_info " Base de datos:  ${DATA_DIR}/depwise.db (SQLite WAL)"
+  log_info " Depwise Unified V2 instalado exitosamente (${lic_tier})"
+  log_info " Abre el panel ejecutando: menu"
+  if [[ "${lic_tier}" == "free" ]]; then
+    log_info " Edición FREE: Panel Terminal + Monitor activos."
+  elif [[ "${start_bot}" == "true" ]]; then
+    log_info " Bot Telegram: ACTIVO (gestionable también desde menu -> [6])"
+  else
+    log_info " Para instalar/activar el Bot Telegram: entra a 'menu' -> Opción [6]"
+  fi
+  log_info " Actualizar binario: depwise update"
   log_info "========================================================"
 }
 
