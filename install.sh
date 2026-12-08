@@ -164,12 +164,28 @@ do_install() {
     exit 1
   fi
 
-  # Load pre-existing bot env if upgrading an existing VPS
+  # Load pre-existing bot env / legacy /opt/depwise_bot if upgrading an existing VPS
   if [[ -f "${ENV_FILE}" ]]; then
     # shellcheck disable=SC1090
     set -a && source "${ENV_FILE}" && set +a
     bot_token="${bot_token:-${BOT_TOKEN:-}}"
     super_admin="${super_admin:-${SUPER_ADMIN:-}}"
+  fi
+  if [[ -f "/opt/depwise_bot/.env" ]]; then
+    # shellcheck disable=SC1091
+    set -a && source "/opt/depwise_bot/.env" && set +a
+    bot_token="${bot_token:-${BOT_TOKEN:-}}"
+    super_admin="${super_admin:-${SUPER_ADMIN:-${ADMIN_ID:-}}}"
+    log_info "Detectada instalación previa en /opt/depwise_bot/.env (credenciales preservadas)."
+  fi
+  if [[ -f "/opt/depwise_bot/bot_data.json" ]]; then
+    if [[ ! -f "/opt/depwise_bot/bot_data.json.pre-v2.bak" ]]; then
+      cp -a /opt/depwise_bot/bot_data.json /opt/depwise_bot/bot_data.json.pre-v2.bak
+      log_info "Respaldo de bot_data.json creado en /opt/depwise_bot/bot_data.json.pre-v2.bak"
+    fi
+    if [[ -z "${main_domain}" ]]; then
+      main_domain="$(jq -r '.cloudflare_domain // .domain // ""' /opt/depwise_bot/bot_data.json 2>/dev/null || echo '')"
+    fi
   fi
 
   local hostname_val pub_ip
@@ -234,6 +250,7 @@ do_install() {
   fi
 
   systemctl stop depwise-bot.service depwise-monitor.service depwise.service 2>/dev/null || true
+  systemctl disable depwise.service 2>/dev/null || true
   install -m 0755 "${tmp_dir}/${bin_file}" "${BIN_PATH}"
   rm -rf "${tmp_dir}"
   ln -sf "${BIN_PATH}" "${MENU_LINK}"
