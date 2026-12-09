@@ -299,6 +299,47 @@ do_update() {
   log_info "Depwise Master actualizado y reiniciado."
 }
 
+do_restore() {
+  require_root
+  suppress_needrestart
+  install_base_deps
+  mkdir -p "${MASTER_DIR}" "${CACHE_DIR}"
+  chmod 700 "${MASTER_DIR}"
+
+  echo -e "${CYAN}=== Restaurar / Migrar Depwise Master desde Firebase ===${NC}"
+  prompt_val GITHUB_REPO "Repositorio privado GitHub (owner/repo)" "${DEFAULT_REPO}" false
+  prompt_val GITHUB_RELEASE_TOKEN "GitHub Fine-Grained Token (read-only Releases)" "" true
+  prompt_val FIREBASE_URL "Firebase RTDB URL (https://...firebaseio.com)" "" false
+  prompt_val FIREBASE_SECRET "Firebase Secret (clave de descifrado de master_config)" "" true
+
+  if [[ -z "${FIREBASE_URL}" || -z "${FIREBASE_SECRET}" || -z "${GITHUB_RELEASE_TOKEN}" ]]; then
+    log_error "FIREBASE_URL, FIREBASE_SECRET y GITHUB_RELEASE_TOKEN son obligatorios."
+    exit 1
+  fi
+
+  download_master_binary "${GITHUB_REPO}" "${GITHUB_RELEASE_TOKEN}"
+
+  log_info "Descargando y descifrando configuración Master desde Firebase..."
+  FIREBASE_URL="${FIREBASE_URL}" \
+  FIREBASE_SECRET="${FIREBASE_SECRET}" \
+  GITHUB_RELEASE_TOKEN="${GITHUB_RELEASE_TOKEN}" \
+    "${BIN_PATH}" restore-env --out "${ENV_FILE}" --cache-dir "${CACHE_DIR}"
+
+  load_existing_env
+  write_systemd_unit
+  install_and_configure_caddy "${MASTER_DOMAIN:-}" "${PORT:-8080}"
+
+  echo ""
+  log_info "========================================================"
+  log_info " Depwise Master restaurado y activo desde Firebase"
+  log_info " URL Pública: ${MASTER_PUBLIC_URL:-http://127.0.0.1:8080}"
+  if [[ -n "${MASTER_DOMAIN:-}" ]]; then
+    log_info " Recuerda apuntar el DNS A de ${MASTER_DOMAIN} a la IP de esta VPS."
+  fi
+  log_info " Envía /sync en tu Bot Maestro para cachear los binarios de clientes."
+  log_info "========================================================"
+}
+
 do_status() {
   systemctl status depwise-master.service --no-pager || true
   echo ""
@@ -327,6 +368,7 @@ main() {
     echo "3) Ver estado y salud del API"
     echo "4) Ver logs en vivo"
     echo "5) Desinstalar de esta VPS"
+    echo "6) Migrar / Restaurar Master desde Firebase"
     echo "0) Salir"
     read -r -p "Opción: " opt
     case "${opt}" in
@@ -335,6 +377,7 @@ main() {
       3) action="status" ;;
       4) action="logs" ;;
       5) action="uninstall" ;;
+      6) action="restore" ;;
       *) exit 0 ;;
     esac
   fi
@@ -342,11 +385,12 @@ main() {
   case "${action}" in
     install)   do_install ;;
     update)    do_update ;;
+    restore)   do_restore ;;
     status)    do_status ;;
     logs)      journalctl -u depwise-master.service -f ;;
     uninstall) do_uninstall ;;
     *)
-      log_error "Uso: $0 [install|update|status|logs|uninstall]"
+      log_error "Uso: $0 [install|update|restore|status|logs|uninstall]"
       exit 1
       ;;
   esac
