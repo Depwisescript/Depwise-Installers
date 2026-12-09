@@ -1,19 +1,22 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Depwise Unified V2 — Instalador Único (Panel + Monitor + Bot Telegram integrado)
+# Depwise Unified V2 — Instalador Comercial Único (Panel + Monitor + Bot + 15 Protos)
 # Repo público: Depwise-Installers/install.sh (cero secretos, cero Firebase)
 # ==============================================================================
 set -euo pipefail
 
-RED='\033[0;31m'
-GREEN='\033[0;32m'
-YELLOW='\033[1;33m'
-CYAN='\033[0;36m'
-NC='\033[0m'
-
-log_info()  { echo -e "${GREEN}[INFO]${NC} $*"; }
-log_warn()  { echo -e "${YELLOW}[WARN]${NC} $*"; }
-log_error() { echo -e "${RED}[ERROR]${NC} $*" >&2; }
+# TrueColor RGB Palette (gracefully renders across modern SSH & mobile terminals)
+C_RESET=$'\033[0m'
+C_BOLD=$'\033[1m'
+C_DIM=$'\033[2m'
+C_CYAN=$'\033[38;2;0;229;255m'
+C_BLUE=$'\033[38;2;96;165;250m'
+C_VIOLET=$'\033[38;2;192;132;252m'
+C_GREEN=$'\033[38;2;52;211;153m'
+C_GOLD=$'\033[38;2;251;191;36m'
+C_RED=$'\033[38;2;248;113;113m'
+C_WHITE=$'\033[38;2;241;245;249m'
+C_MUTED=$'\033[38;2;148;163;184m'
 
 CONF_DIR="/etc/depwise"
 ENV_FILE="${CONF_DIR}/depwise.env"
@@ -21,7 +24,139 @@ LICENSE_FILE="${CONF_DIR}/license.json"
 DATA_DIR="/var/lib/depwise"
 BIN_PATH="/usr/local/bin/depwise"
 MENU_LINK="/usr/local/bin/menu"
+LOG_FILE="/tmp/depwise-install.log"
 DEFAULT_MASTER_URL="https://api.depwise.sbs"
+
+log_info()  { printf '  %s✔%s %s%s%s\n' "${C_GREEN}${C_BOLD}" "${C_RESET}" "${C_WHITE}" "$*" "${C_RESET}"; }
+log_warn()  { printf '  %s▲%s %s%s%s\n' "${C_GOLD}${C_BOLD}" "${C_RESET}" "${C_GOLD}" "$*" "${C_RESET}"; }
+log_error() { printf '  %s✖%s %s%s%s\n' "${C_RED}${C_BOLD}" "${C_RESET}" "${C_RED}" "$*" "${C_RESET}" >&2; }
+
+RULE_LINE="─────────────────────────────────────────────────────────────────"
+
+print_banner() {
+  if [[ -t 1 ]]; then
+    clear 2>/dev/null || true
+  fi
+  echo ""
+  printf '%s╭%s╮%s\n' "${C_CYAN}${C_BOLD}" "${RULE_LINE}" "${C_RESET}"
+  printf '%s│%s%s      ██████╗ ███████╗██████╗ ██╗    ██╗██╗███████╗███████╗      %s│%s\n' "${C_CYAN}${C_BOLD}" "${C_RESET}" "${C_CYAN}${C_BOLD}" "${C_CYAN}${C_BOLD}" "${C_RESET}"
+  printf '%s│%s%s      ██╔══██╗██╔════╝██╔══██╗██║    ██║██║██╔════╝██╔════╝      %s│%s\n' "${C_CYAN}${C_BOLD}" "${C_RESET}" "${C_CYAN}${C_BOLD}" "${C_CYAN}${C_BOLD}" "${C_RESET}"
+  printf '%s│%s%s      ██║  ██║█████╗  ██████╔╝██║ █╗ ██║██║███████╗█████╗        %s│%s\n' "${C_BLUE}${C_BOLD}" "${C_RESET}" "${C_BLUE}${C_BOLD}" "${C_BLUE}${C_BOLD}" "${C_RESET}"
+  printf '%s│%s%s      ██║  ██║██╔══╝  ██╔═══╝ ██║███╗██║██║╚════██║██╔══╝        %s│%s\n' "${C_BLUE}${C_BOLD}" "${C_RESET}" "${C_BLUE}${C_BOLD}" "${C_BLUE}${C_BOLD}" "${C_RESET}"
+  printf '%s│%s%s      ██████╔╝███████╗██║     ╚███╔███╔╝██║███████║███████╗      %s│%s\n' "${C_VIOLET}${C_BOLD}" "${C_RESET}" "${C_VIOLET}${C_BOLD}" "${C_VIOLET}${C_BOLD}" "${C_RESET}"
+  printf '%s│%s%s      ╚═════╝ ╚══════╝╚═╝      ╚══╝╚══╝ ╚═╝╚══════╝╚══════╝      %s│%s\n' "${C_VIOLET}${C_BOLD}" "${C_RESET}" "${C_VIOLET}${C_BOLD}" "${C_VIOLET}${C_BOLD}" "${C_RESET}"
+  printf '%s│%s%s        UNIFIED VPN PLATFORM V2 · PANEL + MONITOR + BOT          %s│%s\n' "${C_CYAN}${C_BOLD}" "${C_RESET}" "${C_WHITE}${C_BOLD}" "${C_CYAN}${C_BOLD}" "${C_RESET}"
+  printf '%s╰%s╯%s\n' "${C_VIOLET}${C_BOLD}" "${RULE_LINE}" "${C_RESET}"
+}
+
+print_phase() {
+  local step="$1" total="$2" pct="$3" title="$4"
+  local filled=$(( pct / 10 ))
+  local empty=$(( 10 - filled ))
+  local bar="" i
+  for ((i=0; i<filled; i++)); do bar="${bar}█"; done
+  for ((i=0; i<empty; i++)); do bar="${bar}░"; done
+  echo ""
+  printf '  %s[%s/%s]%s %s%s%s  %s[%s] %s%%%s\n' \
+    "${C_CYAN}${C_BOLD}" "${step}" "${total}" "${C_RESET}" \
+    "${C_WHITE}${C_BOLD}" "${title}" "${C_RESET}" \
+    "${C_BLUE}" "${bar}" "${pct}" "${C_RESET}"
+}
+
+print_server_telemetry() {
+  local arch="$1" master_url="$2"
+  local os_name ram_total cpu_cores pub_ip
+  os_name="$(. /etc/os-release 2>/dev/null && printf '%s' "${PRETTY_NAME:-Linux}" || uname -s)"
+  ram_total="$(free -m 2>/dev/null | awk '/Mem:/ {print $2 " MB"}' || echo "N/A")"
+  cpu_cores="$(nproc 2>/dev/null || echo "1")"
+  pub_ip="$(curl -fsSL -m 3 https://api.ipify.org 2>/dev/null || hostname -I 2>/dev/null | awk '{print $1}' || echo "Auto")"
+
+  echo ""
+  printf '  %s┃%s %sSISTEMA DETECTADO%s\n' "${C_BLUE}${C_BOLD}" "${C_RESET}" "${C_MUTED}${C_BOLD}" "${C_RESET}"
+  printf '  %s┃%s 🖥  OS: %s%s%s   %s│%s   Arq: %s%s%s\n' "${C_BLUE}" "${C_RESET}" "${C_WHITE}" "${os_name}" "${C_RESET}" "${C_DIM}" "${C_CYAN}" "${arch}" "${C_RESET}"
+  printf '  %s┃%s 🌐 IP: %s%s%s   %s│%s   CPU/RAM: %s%s vCPU · %s%s\n' "${C_BLUE}" "${C_RESET}" "${C_WHITE}" "${pub_ip}" "${C_RESET}" "${C_DIM}" "${C_WHITE}" "${cpu_cores}" "${ram_total}" "${C_RESET}"
+  printf '  %s┃%s 🔗 Master API: %s%s%s\n' "${C_BLUE}" "${C_RESET}" "${C_CYAN}" "${master_url}" "${C_RESET}"
+}
+
+run_step_quiet() {
+  local label="$1"
+  shift
+  local start_ts rc=0
+  start_ts="$(date +%s)"
+
+  if [[ -t 1 ]]; then
+    local frames=('⠋' '⠙' '⠹' '⠸' '⠼' '⠴' '⠦' '⠧' '⠇' '⠏')
+    local i=0
+    "$@" >> "${LOG_FILE}" 2>&1 &
+    local pid=$!
+    while kill -0 "${pid}" 2>/dev/null; do
+      printf '\r  %s%s%s %s%s%s\033[K' "${C_CYAN}${C_BOLD}" "${frames[i % 10]}" "${C_RESET}" "${C_MUTED}" "${label}" "${C_RESET}"
+      i=$((i + 1))
+      sleep 0.12
+    done
+    set +e
+    wait "${pid}"
+    rc=$?
+    set -e
+    local elapsed=$(( $(date +%s) - start_ts ))
+    if [[ ${rc} -eq 0 ]]; then
+      printf '\r  %s✔%s %s%s%s %s(%ss)%s\033[K\n' "${C_GREEN}${C_BOLD}" "${C_RESET}" "${C_WHITE}" "${label}" "${C_RESET}" "${C_MUTED}" "${elapsed}" "${C_RESET}"
+    else
+      printf '\r  %s✖%s %s%s%s\033[K\n' "${C_RED}${C_BOLD}" "${C_RESET}" "${C_RED}" "${label}" "${C_RESET}"
+      echo ""
+      log_error "Últimas líneas de diagnóstico (${LOG_FILE}):"
+      tail -n 15 "${LOG_FILE}" 2>/dev/null || true
+      exit ${rc}
+    fi
+  else
+    printf '  %s•%s %s\n' "${C_CYAN}" "${C_RESET}" "${label}"
+    set +e
+    "$@" >> "${LOG_FILE}" 2>&1
+    rc=$?
+    set -e
+    if [[ ${rc} -ne 0 ]]; then
+      log_error "Fallo en: ${label}"
+      tail -n 15 "${LOG_FILE}" 2>/dev/null || true
+      exit ${rc}
+    fi
+    log_info "${label} — OK"
+  fi
+}
+
+render_license_card() {
+  local key="$1" role="$2" owner_name="$3" owner_user="$4" edition="$5" rel_tag="$6"
+  local accent="${C_GREEN}" badge="🚀 LICENCIA DEPWISE UNIFIED V2" issuer_label="Titular"
+  local issuer_val="${owner_name:-Usuario Depwise}"
+  [[ -n "${owner_user}" ]] && issuer_val="${issuer_val} (${owner_user})"
+
+  case "${role}" in
+    super_admin)
+      accent="${C_GOLD}"
+      badge="👑 LICENCIA OFICIAL · SUPER ADMIN"
+      issuer_label="Emitida por"
+      [[ -z "${owner_name}" ]] && issuer_val="Depwise Official"
+      ;;
+    reseller)
+      accent="${C_CYAN}"
+      badge="💎 DISTRIBUIDOR AUTORIZADO · RESELLER"
+      issuer_label="Reseller"
+      [[ -z "${owner_name}" ]] && issuer_val="Reseller Autorizado"
+      ;;
+  esac
+
+  echo ""
+  printf '  %s╭%s╮%s\n' "${accent}${C_BOLD}" "──────────────────────────────────────────────────────────────" "${C_RESET}"
+  printf '  %s┃%s  %s%s%s\n' "${accent}${C_BOLD}" "${C_RESET}" "${accent}${C_BOLD}" "${badge}" "${C_RESET}"
+  printf '  %s┃%s  %s🔑 Key:%s        %s%s%s\n' "${accent}" "${C_RESET}" "${C_MUTED}" "${C_RESET}" "${C_WHITE}${C_BOLD}" "${key}" "${C_RESET}"
+  printf '  %s┃%s  %s👤 %-11s%s %s%s%s\n' "${accent}" "${C_RESET}" "${C_MUTED}" "${issuer_label}:" "${C_RESET}" "${accent}${C_BOLD}" "${issuer_val}" "${C_RESET}"
+  if [[ -n "${edition}" ]]; then
+    printf '  %s┃%s  %s🏷  Edición:%s    %s%s%s\n' "${accent}" "${C_RESET}" "${C_MUTED}" "${C_RESET}" "${C_WHITE}" "${edition}" "${C_RESET}"
+  fi
+  if [[ -n "${rel_tag}" ]]; then
+    printf '  %s┃%s  %s📦 Release:%s    %s%s%s\n' "${accent}" "${C_RESET}" "${C_MUTED}" "${C_RESET}" "${C_BLUE}" "${rel_tag}" "${C_RESET}"
+  fi
+  printf '  %s╰%s╯%s\n' "${accent}${C_BOLD}" "──────────────────────────────────────────────────────────────" "${C_RESET}"
+}
 
 require_root() {
   if [[ "${EUID}" -ne 0 ]]; then
@@ -57,12 +192,10 @@ validate_key_format() {
   fi
 }
 
-install_base_deps() {
-  log_info "Instalando dependencias base..."
+apt_install_base_deps() {
   apt-get update -y -qq
   apt-get install -y -qq curl jq ca-certificates iptables
   update-ca-certificates >/dev/null 2>&1 || true
-
   for sh in /bin/false /usr/bin/false; do
     grep -qxF "${sh}" /etc/shells 2>/dev/null || echo "${sh}" >> /etc/shells
   done
@@ -130,9 +263,9 @@ enable_safe_autopanel() {
 do_install() {
   require_root
   suppress_needrestart
+  : > "${LOG_FILE}"
 
-  # Single unified mode by default (no split Bot vs Panel prompt!)
-  local mode="${INSTALL_MODE:-}"
+  local mode="${INSTALL_MODE:-both}"
   local key="${INSTALL_KEY:-}"
   local master_url="${MASTER_URL:-${DEFAULT_MASTER_URL}}"
   local bot_token="${BOT_TOKEN:-}"
@@ -140,32 +273,53 @@ do_install() {
   local main_domain="${MAIN_DOMAIN:-}"
   local cloudfront_domain="${CLOUDFRONT_DOMAIN:-}"
 
-  echo -e "${CYAN}=== DEPWISE UNIFIED V2 — INSTALADOR ÚNICO ===${NC}"
-
-  if [[ -z "${master_url}" ]]; then
-    read -r -p "URL del servidor maestro [${DEFAULT_MASTER_URL}]: " master_url
-    master_url="${master_url:-${DEFAULT_MASTER_URL}}"
-  fi
+  local arch
+  arch="$(detect_arch)"
   master_url="${master_url%/}"
 
+  print_banner
+  print_server_telemetry "${arch}" "${master_url}"
+
+  if [[ -z "${master_url}" ]]; then
+    read -r -p "  🌐 URL del servidor maestro [${DEFAULT_MASTER_URL}]: " master_url
+    master_url="${master_url:-${DEFAULT_MASTER_URL}}"
+    master_url="${master_url%/}"
+  fi
+
   if [[ -z "${key}" ]]; then
-    read -r -p "Llave de instalación (Depwise-...): " key
+    read -r -p "  🔑 Llave de instalación (Depwise-...): " key
   fi
   key="$(printf '%s' "${key}" | tr -d '\r\n ')"
   validate_key_format "${key}"
 
-  # Preflight architecture check BEFORE activating key
-  local arch
-  arch="$(detect_arch)"
-  install_base_deps
+  # Phase 1: Dependencies + Master health + Non-burning license verification
+  print_phase 1 6 15 "Preparando entorno y verificando licencia"
+  run_step_quiet "Instalando paquetes base del sistema" apt_install_base_deps
+  run_step_quiet "Conectando con servidor maestro (${master_url})" curl -fsSL -m 10 "${master_url}/health"
 
-  log_info "Verificando conectividad con ${master_url}..."
-  if ! curl -fsSL -m 10 "${master_url}/health" >/dev/null; then
-    log_error "No se pudo conectar con ${master_url}/health. La llave NO fue quemada."
+  local ver_payload ver_resp ver_code ver_body
+  ver_payload="$(jq -n --arg key "${key}" --arg arch "${arch}" --arg mode "${mode}" '{key:$key, arch:$arch, mode:$mode}')"
+  ver_resp="$(curl -sS -m 15 -w "\n%{http_code}" -X POST "${master_url}/api/v1/licenses/verify" -H "Content-Type: application/json" -d "${ver_payload}")"
+  ver_code="$(echo "${ver_resp}" | tail -n1)"
+  ver_body="$(echo "${ver_resp}" | sed '$d')"
+
+  if [[ "${ver_code}" != "200" ]]; then
+    local ver_err
+    ver_err="$(echo "${ver_body}" | jq -r '.message // "Llave inválida o no disponible"' 2>/dev/null || echo "${ver_body}")"
+    log_error "Licencia rechazada (HTTP ${ver_code}): ${ver_err}"
     exit 1
   fi
 
-  # Load pre-existing bot env / legacy /opt/depwise_bot if upgrading an existing VPS
+  local owner_role owner_name owner_user edition_label rel_tag
+  owner_role="$(echo "${ver_body}" | jq -r '.owner_role // "user"')"
+  owner_name="$(echo "${ver_body}" | jq -r '.owner_name // ""')"
+  owner_user="$(echo "${ver_body}" | jq -r '.owner_username // ""')"
+  edition_label="$(echo "${ver_body}" | jq -r '.edition_label // ""')"
+  rel_tag="$(echo "${ver_body}" | jq -r '.release_tag // ""')"
+
+  render_license_card "${key}" "${owner_role}" "${owner_name}" "${owner_user}" "${edition_label}" "${rel_tag}"
+
+  # Preserve existing bot credentials / domains on VPS upgrade
   if [[ -f "${ENV_FILE}" ]]; then
     # shellcheck disable=SC1090
     set -a && source "${ENV_FILE}" && set +a
@@ -179,22 +333,18 @@ do_install() {
     set -a && source "/opt/depwise_bot/.env" && set +a
     bot_token="${bot_token:-${BOT_TOKEN:-}}"
     super_admin="${super_admin:-${SUPER_ADMIN:-${ADMIN_ID:-}}}"
-    log_info "Detectada instalación previa en /opt/depwise_bot/.env (credenciales preservadas)."
+    log_info "Credenciales previas detectadas en /opt/depwise_bot/.env"
   fi
   if [[ -f "/opt/depwise_bot/bot_data.json" ]]; then
     if [[ ! -f "/opt/depwise_bot/bot_data.json.pre-v2.bak" ]]; then
       cp -a /opt/depwise_bot/bot_data.json /opt/depwise_bot/bot_data.json.pre-v2.bak
-      log_info "Respaldo de bot_data.json creado en /opt/depwise_bot/bot_data.json.pre-v2.bak"
     fi
-    if [[ -z "${main_domain}" ]]; then
-      main_domain="$(jq -r '.cloudflare_domain // .domain // ""' /opt/depwise_bot/bot_data.json 2>/dev/null || echo '')"
-    fi
-    if [[ -z "${cloudfront_domain}" ]]; then
-      cloudfront_domain="$(jq -r '.cloudfront_domain // ""' /opt/depwise_bot/bot_data.json 2>/dev/null || echo '')"
-    fi
+    [[ -z "${main_domain}" ]] && main_domain="$(jq -r '.cloudflare_domain // .domain // ""' /opt/depwise_bot/bot_data.json 2>/dev/null || echo '')"
+    [[ -z "${cloudfront_domain}" ]] && cloudfront_domain="$(jq -r '.cloudfront_domain // ""' /opt/depwise_bot/bot_data.json 2>/dev/null || echo '')"
   fi
 
-  # Cloudflare / Main domain is REQUIRED for automatic TLS/SSL & Xray certificates
+  # Phase 2: Cloudflare (required) + CloudFront (optional)
+  print_phase 2 6 30 "Configuración de dominios TLS / CDN"
   local domain_re='^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$'
   while true; do
     main_domain="$(printf '%s' "${main_domain}" | tr -d '\r\n ' | tr '[:upper:]' '[:lower:]')"
@@ -202,35 +352,38 @@ do_install() {
       break
     fi
     if [[ -n "${main_domain}" ]]; then
-      log_warn "Dominio Cloudflare inválido ('${main_domain}'). Debe ser un dominio válido (ej. vps.tudominio.com)."
+      log_warn "Dominio inválido ('${main_domain}'). Usa un dominio real (ej. vps.tudominio.com)."
       main_domain=""
     fi
     if [[ -t 0 ]]; then
-      read -r -p "Dominio Cloudflare / Principal (OBLIGATORIO para SSL/TLS y Xray, ej. vps.tudominio.com): " main_domain
+      read -r -p "  🌐 Dominio Cloudflare (OBLIGATORIO para SSL/TLS y Xray): " main_domain
     else
       log_error "Dominio Cloudflare (MAIN_DOMAIN) obligatorio no proporcionado. La llave NO fue quemada."
       exit 1
     fi
   done
+  log_info "Dominio Cloudflare: ${main_domain}"
 
   if [[ -z "${cloudfront_domain}" && -t 0 ]]; then
-    read -r -p "Dominio CloudFront (opcional, para mostrar al crear cuentas, ENTER=omitir): " cloudfront_domain
+    read -r -p "  ☁️  Dominio CloudFront (Opcional, ENTER para omitir): " cloudfront_domain
   fi
   cloudfront_domain="$(printf '%s' "${cloudfront_domain}" | tr -d '\r\n ' | tr '[:upper:]' '[:lower:]')"
   if [[ "${cloudfront_domain}" == "skip" || "${cloudfront_domain}" == "-" ]]; then
     cloudfront_domain=""
   fi
   if [[ -n "${cloudfront_domain}" && ! "${cloudfront_domain}" =~ ${domain_re} ]]; then
-    log_warn "Dominio CloudFront inválido '${cloudfront_domain}', se omitirá (puedes configurarlo luego en 'menu' -> [7])."
+    log_warn "Dominio CloudFront inválido '${cloudfront_domain}', omitido."
     cloudfront_domain=""
   fi
+  [[ -n "${cloudfront_domain}" ]] && log_info "Dominio CloudFront: ${cloudfront_domain}"
 
+  # Phase 3: Activate license + download & verify binary
+  print_phase 3 6 50 "Activando licencia y descargando binario unificado"
   local hostname_val pub_ip
   hostname_val="$(hostname 2>/dev/null || echo 'vps')"
   pub_ip="$(curl -fsSL -m 5 https://api.ipify.org 2>/dev/null || echo '')"
 
-  log_info "Activando licencia ${key} (arq: ${arch})..."
-  local payload act_resp
+  local payload act_resp http_code body
   payload="$(jq -n \
     --arg key "${key}" \
     --arg arch "${arch}" \
@@ -239,12 +392,7 @@ do_install() {
     --arg ip "${pub_ip}" \
     '{key:$key, arch:$arch, mode:$mode, hostname:$host, public_ip:$ip}')"
 
-  act_resp="$(curl -sS -m 20 -w "\n%{http_code}" \
-    -X POST "${master_url}/api/v1/licenses/activate" \
-    -H "Content-Type: application/json" \
-    -d "${payload}")"
-
-  local http_code body
+  act_resp="$(curl -sS -m 20 -w "\n%{http_code}" -X POST "${master_url}/api/v1/licenses/activate" -H "Content-Type: application/json" -d "${payload}")"
   http_code="$(echo "${act_resp}" | tail -n1)"
   body="$(echo "${act_resp}" | sed '$d')"
 
@@ -255,23 +403,27 @@ do_install() {
     exit 1
   fi
 
-  local dl_token bin_file lic_tier
+  local dl_token bin_file
   dl_token="$(echo "${body}" | jq -r '.download_token')"
   bin_file="$(echo "${body}" | jq -r '.binary_file')"
-  lic_tier="$(echo "${body}" | jq -r '.license.tier // "premium"')"
+  owner_role="$(echo "${body}" | jq -r --arg d "${owner_role}" '.owner_role // .license.owner_role // $d')"
+  owner_name="$(echo "${body}" | jq -r --arg d "${owner_name}" '.owner_name // $d')"
+  owner_user="$(echo "${body}" | jq -r --arg d "${owner_user}" '.owner_username // $d')"
 
   mkdir -p "${CONF_DIR}" "${DATA_DIR}"
   chmod 700 "${CONF_DIR}"
   echo "${body}" | jq '.license' > "${LICENSE_FILE}"
   chmod 600 "${LICENSE_FILE}"
+  log_info "Licencia firmada HMAC v2 guardada en ${LICENSE_FILE}"
 
+  # Phase 4: Download binary + SHA-256 verification
+  print_phase 4 6 65 "Descargando e instalando binario (${bin_file})"
   local tmp_dir hdr_file
   tmp_dir="$(mktemp -d)"
   hdr_file="${tmp_dir}/headers.txt"
 
-  log_info "Descargando binario unificado ${bin_file}..."
-  curl -fsSL -m 120 -D "${hdr_file}" \
-    -o "${tmp_dir}/${bin_file}" \
+  run_step_quiet "Descargando ${bin_file} vía TLS privado" \
+    curl -fsSL -m 120 -D "${hdr_file}" -o "${tmp_dir}/${bin_file}" \
     "${master_url}/api/v1/releases/download?file=${bin_file}&token=${dl_token}"
 
   local expected_sha actual_sha
@@ -283,7 +435,7 @@ do_install() {
       rm -rf "${tmp_dir}"
       exit 1
     fi
-    log_info "Integridad SHA-256 verificada correctamente."
+    log_info "Integridad SHA-256 verificada"
   fi
 
   systemctl stop depwise-bot.service depwise-monitor.service depwise.service 2>/dev/null || true
@@ -305,31 +457,47 @@ EOF
     jq -n --arg d "${main_domain}" '{main_domain:$d}' > /root/depwise_config.json
   fi
 
+  # Phase 5: Systemd services + Auto-Panel
+  print_phase 5 6 80 "Configurando servicios systemd y Panel (menu)"
   local start_bot="false"
   if [[ -n "${bot_token}" && -n "${super_admin}" ]]; then
     start_bot="true"
   fi
-
-  install_services "${start_bot}"
-  if [[ "${SKIP_AUTO_PROTOCOLS:-0}" != "1" ]]; then
-    log_info "Instalando protocolos base (BadVPN, HAProxy TLS/WS, Xray/V2Ray, BHTTP todos los puertos)..."
-    "${BIN_PATH}" bootstrap-protocols || log_warn "Algunos protocolos se pueden instalar o gestionar luego desde 'menu' -> [4]"
-  fi
+  run_step_quiet "Iniciando demonio Monitor 24/7 (depwise-monitor)" install_services "${start_bot}"
   enable_safe_autopanel
 
-  echo ""
-  log_info "========================================================"
-  log_info " Depwise Unified V2 instalado exitosamente"
-  log_info " Protocolos base listos: BadVPN · HAProxy TLS/WS · Xray · BHTTP"
-  log_info " Gestiona o desinstala cualquiera desde: menu -> [4] (o Bot)"
-  log_info " Abre el panel ejecutando: menu"
-  if [[ "${start_bot}" == "true" ]]; then
-    log_info " Bot Telegram: ACTIVO (gestionable también desde menu -> [6])"
+  # Phase 6: Core VPN Protocols Bootstrap
+  print_phase 6 6 95 "Desplegando protocolos base (BadVPN · HAProxy · Xray · BHTTP)"
+  if [[ "${SKIP_AUTO_PROTOCOLS:-0}" != "1" ]]; then
+    run_step_quiet "Instalando BadVPN, HAProxy TLS/WS, Xray/V2Ray y BHTTP" "${BIN_PATH}" bootstrap-protocols
   else
-    log_info " Para instalar/activar el Bot Telegram: entra a 'menu' -> Opción [6]"
+    log_warn "Preinstalación de protocolos omitida por SKIP_AUTO_PROTOCOLS=1"
   fi
-  log_info " Actualizar binario: depwise update"
-  log_info "========================================================"
+
+  # Final commercial receipt card
+  local credit_line="Depwise Unified Platform V2"
+  case "${owner_role}" in
+    super_admin) credit_line="👑 Depwise Official (${owner_user:-Super Admin})" ;;
+    reseller)    credit_line="💎 ${owner_name:-Reseller Autorizado} ${owner_user:+(${owner_user})}" ;;
+    *)           credit_line="🚀 ${owner_name:-Edición Estándar}" ;;
+  esac
+
+  local bot_line="Ejecuta 'menu' -> Opción [6] para activar tu Bot Telegram"
+  [[ "${start_bot}" == "true" ]] && bot_line="🟢 ACTIVO (gestionable desde 'menu' -> Opción [6])"
+
+  echo ""
+  printf '  %s╭%s╮%s\n' "${C_GREEN}${C_BOLD}" "──────────────────────────────────────────────────────────────" "${C_RESET}"
+  printf '  %s┃%s  %s✨ ¡INSTALACIÓN COMPLETADA EXITOSAMENTE!%s   %s[100%%]%s\n' "${C_GREEN}${C_BOLD}" "${C_RESET}" "${C_GREEN}${C_BOLD}" "${C_RESET}" "${C_CYAN}${C_BOLD}" "${C_RESET}"
+  printf '  %s┃%s  %s──────────────────────────────────────────────────────────%s\n' "${C_GREEN}" "${C_RESET}" "${C_DIM}" "${C_RESET}"
+  printf '  %s┃%s  %sDistribuidor:%s %s%s%s\n' "${C_GREEN}" "${C_RESET}" "${C_MUTED}" "${C_RESET}" "${C_GOLD}${C_BOLD}" "${credit_line}" "${C_RESET}"
+  printf '  %s┃%s  %sCloudflare:%s   %s%s%s\n' "${C_GREEN}" "${C_RESET}" "${C_MUTED}" "${C_RESET}" "${C_CYAN}" "${main_domain}" "${C_RESET}"
+  [[ -n "${cloudfront_domain}" ]] && printf '  %s┃%s  %sCloudFront:%s   %s%s%s\n' "${C_GREEN}" "${C_RESET}" "${C_MUTED}" "${C_RESET}" "${C_CYAN}" "${cloudfront_domain}" "${C_RESET}"
+  printf '  %s┃%s  %sProtocolos:%s   %sBadVPN · HAProxy TLS/WS · Xray (5inb) · BHTTP%s\n' "${C_GREEN}" "${C_RESET}" "${C_MUTED}" "${C_RESET}" "${C_WHITE}" "${C_RESET}"
+  printf '  %s┃%s  %sBot Telegram:%s %s%s%s\n' "${C_GREEN}" "${C_RESET}" "${C_MUTED}" "${C_RESET}" "${C_WHITE}" "${bot_line}" "${C_RESET}"
+  printf '  %s┃%s  %s──────────────────────────────────────────────────────────%s\n' "${C_GREEN}" "${C_RESET}" "${C_DIM}" "${C_RESET}"
+  printf '  %s┃%s  %sComandos:%s %smenu%s (Panel) · %sdepwise update%s (Actualizar)%s\n' "${C_GREEN}" "${C_RESET}" "${C_MUTED}" "${C_RESET}" "${C_CYAN}${C_BOLD}" "${C_MUTED}" "${C_CYAN}${C_BOLD}" "${C_MUTED}" "${C_RESET}"
+  printf '  %s┃%s  %sLog completo:%s %s%s%s\n' "${C_GREEN}" "${C_RESET}" "${C_MUTED}" "${C_RESET}" "${C_DIM}" "${LOG_FILE}" "${C_RESET}"
+  printf '  %s╰%s╯%s\n\n' "${C_GREEN}${C_BOLD}" "──────────────────────────────────────────────────────────────" "${C_RESET}"
 }
 
 do_uninstall() {
@@ -355,6 +523,7 @@ main() {
       --bot-token)   BOT_TOKEN="${2:-}"; shift 2 ;;
       --super-admin) SUPER_ADMIN="${2:-}"; shift 2 ;;
       --domain)      MAIN_DOMAIN="${2:-}"; shift 2 ;;
+      --cloudfront)  CLOUDFRONT_DOMAIN="${2:-}"; shift 2 ;;
       uninstall|--uninstall) do_uninstall; exit 0 ;;
       *) shift ;;
     esac
