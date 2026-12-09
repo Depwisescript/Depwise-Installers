@@ -282,7 +282,7 @@ EOF
   fi
 
   local start_bot="false"
-  if [[ "${lic_tier}" != "free" && -n "${bot_token}" && -n "${super_admin}" ]]; then
+  if [[ -n "${bot_token}" && -n "${super_admin}" ]]; then
     start_bot="true"
   fi
 
@@ -291,11 +291,9 @@ EOF
 
   echo ""
   log_info "========================================================"
-  log_info " Depwise Unified V2 instalado exitosamente (${lic_tier})"
+  log_info " Depwise Unified V2 instalado exitosamente"
   log_info " Abre el panel ejecutando: menu"
-  if [[ "${lic_tier}" == "free" ]]; then
-    log_info " Edición FREE: Panel Terminal + Monitor activos."
-  elif [[ "${start_bot}" == "true" ]]; then
+  if [[ "${start_bot}" == "true" ]]; then
     log_info " Bot Telegram: ACTIVO (gestionable también desde menu -> [6])"
   else
     log_info " Para instalar/activar el Bot Telegram: entra a 'menu' -> Opción [6]"
