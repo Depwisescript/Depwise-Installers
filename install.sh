@@ -170,6 +170,7 @@ do_install() {
     set -a && source "${ENV_FILE}" && set +a
     bot_token="${bot_token:-${BOT_TOKEN:-}}"
     super_admin="${super_admin:-${SUPER_ADMIN:-}}"
+    main_domain="${main_domain:-${MAIN_DOMAIN:-}}"
   fi
   if [[ -f "/opt/depwise_bot/.env" ]]; then
     # shellcheck disable=SC1091
@@ -186,6 +187,19 @@ do_install() {
     if [[ -z "${main_domain}" ]]; then
       main_domain="$(jq -r '.cloudflare_domain // .domain // ""' /opt/depwise_bot/bot_data.json 2>/dev/null || echo '')"
     fi
+  fi
+
+  # Prompt for main domain in interactive installs so HAProxy/Xray automatically issue Let's Encrypt SSL
+  if [[ -z "${main_domain}" && -t 0 ]]; then
+    read -r -p "Dominio principal de esta VPS para SSL/Xray (ej. vps.tudominio.com, ENTER=omitir): " main_domain
+  fi
+  main_domain="$(printf '%s' "${main_domain}" | tr -d '\r\n ' | tr '[:upper:]' '[:lower:]')"
+  if [[ "${main_domain}" == "skip" || "${main_domain}" == "-" ]]; then
+    main_domain=""
+  fi
+  if [[ -n "${main_domain}" && ! "${main_domain}" =~ ^[a-z0-9]([a-z0-9.-]{1,251}[a-z0-9])?$ ]]; then
+    log_warn "Dominio inválido '${main_domain}', se omitirá (puedes configurarlo luego en 'menu' -> [7])."
+    main_domain=""
   fi
 
   local hostname_val pub_ip
