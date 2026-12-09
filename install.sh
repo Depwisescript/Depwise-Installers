@@ -194,18 +194,24 @@ do_install() {
     fi
   fi
 
-  # Optional Cloudflare & CloudFront domains (used for SSL/Xray and shown on account creation)
-  if [[ -z "${main_domain}" && -t 0 ]]; then
-    read -r -p "Dominio Cloudflare / Principal (opcional para SSL/Xray/WS, ENTER=omitir): " main_domain
-  fi
-  main_domain="$(printf '%s' "${main_domain}" | tr -d '\r\n ' | tr '[:upper:]' '[:lower:]')"
-  if [[ "${main_domain}" == "skip" || "${main_domain}" == "-" ]]; then
-    main_domain=""
-  fi
-  if [[ -n "${main_domain}" && ! "${main_domain}" =~ ^[a-z0-9]([a-z0-9.-]{1,251}[a-z0-9])?$ ]]; then
-    log_warn "Dominio Cloudflare inválido '${main_domain}', se omitirá (puedes configurarlo luego en 'menu' -> [7])."
-    main_domain=""
-  fi
+  # Cloudflare / Main domain is REQUIRED for automatic TLS/SSL & Xray certificates
+  local domain_re='^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$'
+  while true; do
+    main_domain="$(printf '%s' "${main_domain}" | tr -d '\r\n ' | tr '[:upper:]' '[:lower:]')"
+    if [[ -n "${main_domain}" && "${main_domain}" != "skip" && "${main_domain}" != "-" && "${main_domain}" =~ ${domain_re} ]]; then
+      break
+    fi
+    if [[ -n "${main_domain}" ]]; then
+      log_warn "Dominio Cloudflare inválido ('${main_domain}'). Debe ser un dominio válido (ej. vps.tudominio.com)."
+      main_domain=""
+    fi
+    if [[ -t 0 ]]; then
+      read -r -p "Dominio Cloudflare / Principal (OBLIGATORIO para SSL/TLS y Xray, ej. vps.tudominio.com): " main_domain
+    else
+      log_error "Dominio Cloudflare (MAIN_DOMAIN) obligatorio no proporcionado. La llave NO fue quemada."
+      exit 1
+    fi
+  done
 
   if [[ -z "${cloudfront_domain}" && -t 0 ]]; then
     read -r -p "Dominio CloudFront (opcional, para mostrar al crear cuentas, ENTER=omitir): " cloudfront_domain
@@ -214,7 +220,7 @@ do_install() {
   if [[ "${cloudfront_domain}" == "skip" || "${cloudfront_domain}" == "-" ]]; then
     cloudfront_domain=""
   fi
-  if [[ -n "${cloudfront_domain}" && ! "${cloudfront_domain}" =~ ^[a-z0-9]([a-z0-9.-]{1,251}[a-z0-9])?$ ]]; then
+  if [[ -n "${cloudfront_domain}" && ! "${cloudfront_domain}" =~ ${domain_re} ]]; then
     log_warn "Dominio CloudFront inválido '${cloudfront_domain}', se omitirá (puedes configurarlo luego en 'menu' -> [7])."
     cloudfront_domain=""
   fi
