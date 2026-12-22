@@ -49,6 +49,13 @@ print_banner() {
   printf '%s╰%s╯%s\n' "${C_VIOLET}${C_BOLD}" "${RULE_LINE}" "${C_RESET}"
 }
 
+emit_progress() {
+  local pct="$1" msg="$2"
+  if [[ "${DEPWISE_PROGRESS:-0}" == "1" ]]; then
+    printf '@@DEPWISE_STEP|%s|%s@@\n' "${pct}" "${msg}"
+  fi
+}
+
 print_phase() {
   local step="$1" total="$2" pct="$3" title="$4"
   local filled=$(( pct / 10 ))
@@ -56,6 +63,7 @@ print_phase() {
   local bar="" i
   for ((i=0; i<filled; i++)); do bar="${bar}█"; done
   for ((i=0; i<empty; i++)); do bar="${bar}░"; done
+  emit_progress "${pct}" "[${step}/${total}] ${title}"
   echo ""
   printf '  %s[%s/%s]%s %s%s%s  %s[%s] %s%%%s\n' \
     "${C_CYAN}${C_BOLD}" "${step}" "${total}" "${C_RESET}" \
@@ -74,7 +82,7 @@ print_server_telemetry() {
   echo ""
   printf '  %s┃%s %sSISTEMA DETECTADO%s\n' "${C_BLUE}${C_BOLD}" "${C_RESET}" "${C_MUTED}${C_BOLD}" "${C_RESET}"
   printf '  %s┃%s 🖥  OS: %s%s%s   %s│%s   Arq: %s%s%s\n' "${C_BLUE}" "${C_RESET}" "${C_WHITE}" "${os_name}" "${C_RESET}" "${C_DIM}" "${C_CYAN}" "${arch}" "${C_RESET}"
-  printf '  %s┃%s 🌐 IP: %s%s%s   %s│%s   CPU/RAM: %s%s vCPU · %s%s\n' "${C_BLUE}" "${C_RESET}" "${C_WHITE}" "${pub_ip}" "${C_RESET}" "${C_DIM}" "${C_WHITE}" "${cpu_cores}" "${ram_total}" "${C_RESET}"
+  printf '  %s┃%s 🌐 IP: %s%s%s   %s│%s   CPU/RAM: %s%s vCPU · %s%s\n' "${C_BLUE}" "${C_RESET}" "${C_WHITE}" "${pub_ip}" "${C_RESET}" "${C_DIM}" "${C_RESET}" "${C_WHITE}" "${cpu_cores}" "${ram_total}" "${C_RESET}"
   printf '  %s┃%s 🔗 Master API: %s%s%s\n' "${C_BLUE}" "${C_RESET}" "${C_CYAN}" "${master_url}" "${C_RESET}"
 }
 
@@ -111,7 +119,7 @@ run_step_quiet() {
   else
     printf '  %s•%s %s\n' "${C_CYAN}" "${C_RESET}" "${label}"
     set +e
-    "$@" >> "${LOG_FILE}" 2>&1
+    "$@" </dev/null >> "${LOG_FILE}" 2>&1
     rc=$?
     set -e
     if [[ ${rc} -ne 0 ]]; then
@@ -167,10 +175,16 @@ require_root() {
 
 suppress_needrestart() {
   export DEBIAN_FRONTEND=noninteractive
+  export DEBCONF_NONINTERACTIVE_SEEN=true
+  export UCF_FORCE_CONFFOLD=1
+  export APT_LISTCHANGES_FRONTEND=none
   export NEEDRESTART_MODE=a
   export NEEDRESTART_SUSPEND=1
   mkdir -p /etc/needrestart/conf.d 2>/dev/null || true
-  printf '$nrconf{restart} = "a";\n' > /etc/needrestart/conf.d/99-depwise.conf 2>/dev/null || true
+  cat > /etc/needrestart/conf.d/99-depwise.conf 2>/dev/null <<'EOF' || true
+$nrconf{restart} = 'a';
+$nrconf{kernelhints} = -1;
+EOF
 }
 
 detect_arch() {
@@ -193,8 +207,13 @@ validate_key_format() {
 }
 
 apt_install_base_deps() {
-  apt-get update -y -qq
-  apt-get install -y -qq curl jq ca-certificates iptables
+  apt-get -o DPkg::Lock::Timeout=120 update -y -qq </dev/null
+  apt-get \
+    -o DPkg::Lock::Timeout=120 \
+    -o Dpkg::Options::="--force-confdef" \
+    -o Dpkg::Options::="--force-confold" \
+    -o Dpkg::Use-Pty=0 \
+    install -y -qq curl jq ca-certificates iptables </dev/null
   update-ca-certificates >/dev/null 2>&1 || true
   for sh in /bin/false /usr/bin/false; do
     grep -qxF "${sh}" /etc/shells 2>/dev/null || echo "${sh}" >> /etc/shells
@@ -473,6 +492,7 @@ EOF
   else
     log_warn "Preinstalación de protocolos omitida por SKIP_AUTO_PROTOCOLS=1"
   fi
+  emit_progress 100 "Instalación completada al 100%"
 
   # Final commercial receipt card
   local credit_line="Depwise Unified Platform V2"
