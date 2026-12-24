@@ -304,6 +304,10 @@ do_install() {
     master_url="${master_url:-${DEFAULT_MASTER_URL}}"
     master_url="${master_url%/}"
   fi
+  if [[ ! "${master_url}" =~ ^https:// ]]; then
+    log_error "MASTER_URL debe usar HTTPS (${master_url})."
+    exit 1
+  fi
 
   if [[ -z "${key}" ]]; then
     read -r -p "  🔑 Llave de instalación (Depwise-...): " key
@@ -433,7 +437,7 @@ do_install() {
   chmod 700 "${CONF_DIR}"
   echo "${body}" | jq '.license' > "${LICENSE_FILE}"
   chmod 600 "${LICENSE_FILE}"
-  log_info "Licencia firmada HMAC v2 guardada en ${LICENSE_FILE}"
+  log_info "Licencia firmada Ed25519 + HMAC guardada en ${LICENSE_FILE}"
 
   # Phase 4: Download binary + SHA-256 verification
   print_phase 4 6 65 "Descargando e instalando binario (${bin_file})"
@@ -447,15 +451,18 @@ do_install() {
 
   local expected_sha actual_sha
   expected_sha="$(grep -i '^x-checksum-sha256:' "${hdr_file}" | awk '{print $2}' | tr -d '\r\n' || true)"
-  if [[ -n "${expected_sha}" ]]; then
-    actual_sha="$(sha256sum "${tmp_dir}/${bin_file}" | awk '{print $1}')"
-    if [[ "${expected_sha,,}" != "${actual_sha,,}" ]]; then
-      log_error "Verificación SHA-256 fallida (esperado ${expected_sha}, obtenido ${actual_sha})."
-      rm -rf "${tmp_dir}"
-      exit 1
-    fi
-    log_info "Integridad SHA-256 verificada"
+  if [[ -z "${expected_sha}" ]]; then
+    log_error "El servidor no devolvió X-Checksum-SHA256; abortando por seguridad."
+    rm -rf "${tmp_dir}"
+    exit 1
   fi
+  actual_sha="$(sha256sum "${tmp_dir}/${bin_file}" | awk '{print $1}')"
+  if [[ "${expected_sha,,}" != "${actual_sha,,}" ]]; then
+    log_error "Verificación SHA-256 fallida (esperado ${expected_sha}, obtenido ${actual_sha})."
+    rm -rf "${tmp_dir}"
+    exit 1
+  fi
+  log_info "Integridad SHA-256 verificada"
 
   systemctl stop depwise-bot.service depwise-monitor.service depwise.service 2>/dev/null || true
   systemctl disable depwise.service 2>/dev/null || true
