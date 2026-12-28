@@ -86,6 +86,15 @@ install_and_configure_caddy() {
     apt-get install -y -qq caddy
   fi
 
+  if [[ ! "${domain}" =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$ ]]; then
+    log_error "MASTER_DOMAIN inválido para Caddyfile: ${domain}"
+    exit 1
+  fi
+  if [[ ! "${port}" =~ ^[0-9]+$ ]] || (( port < 1 || port > 65535 )); then
+    log_error "PORT inválido: ${port}"
+    exit 1
+  fi
+
   log_info "Configurando Caddyfile para https://${domain} -> 127.0.0.1:${port}..."
   cat > /etc/caddy/Caddyfile <<EOF
 ${domain} {
@@ -115,11 +124,15 @@ download_master_binary() {
   local asset_name="depwise-master-linux-${arch}"
   local tmp_dir
   tmp_dir="$(mktemp -d)"
+  trap 'rm -rf "${tmp_dir:-}"' RETURN
+
+  local curl_cfg="${tmp_dir}/.curl_auth"
+  umask 077
+  printf 'header = "Authorization: Bearer %s"\n' "${gh_token}" > "${curl_cfg}"
 
   log_info "Consultando último release privado de ${repo} (${asset_name})..."
   local rel_json
-  rel_json="$(curl -fsSL \
-    -H "Authorization: Bearer ${gh_token}" \
+  rel_json="$(curl -fsSL -K "${curl_cfg}" \
     -H "Accept: application/vnd.github+json" \
     "https://api.github.com/repos/${repo}/releases/latest")"
 
@@ -132,27 +145,24 @@ download_master_binary() {
     log_error "No se encontró el artefacto ${asset_name} en el último release de ${repo}."
     exit 1
   fi
+  if [[ -z "${sum_api_url}" || "${sum_api_url}" == "null" ]]; then
+    log_error "No se encontró checksums.txt en el release ${tag_name}; instalación abortada por integridad."
+    exit 1
+  fi
 
   log_info "Descargando ${asset_name} (${tag_name})..."
-  curl -fsSL \
-    -H "Authorization: Bearer ${gh_token}" \
+  curl -fsSL -K "${curl_cfg}" \
     -H "Accept: application/octet-stream" \
     -o "${tmp_dir}/${asset_name}" "${bin_api_url}"
 
-  if [[ -n "${sum_api_url}" && "${sum_api_url}" != "null" ]]; then
-    curl -fsSL \
-      -H "Authorization: Bearer ${gh_token}" \
-      -H "Accept: application/octet-stream" \
-      -o "${tmp_dir}/checksums.txt" "${sum_api_url}"
-    log_info "Verificando integridad SHA-256..."
-    (cd "${tmp_dir}" && grep " ${asset_name}$" checksums.txt | sha256sum -c -)
-  else
-    log_warn "No se encontró checksums.txt en el release; continuando sin verificación de hash."
-  fi
+  curl -fsSL -K "${curl_cfg}" \
+    -H "Accept: application/octet-stream" \
+    -o "${tmp_dir}/checksums.txt" "${sum_api_url}"
+  log_info "Verificando integridad SHA-256..."
+  (cd "${tmp_dir}" && grep " ${asset_name}$" checksums.txt | sha256sum -c -)
 
   systemctl stop depwise-master.service 2>/dev/null || true
   install -m 0755 "${tmp_dir}/${asset_name}" "${BIN_PATH}"
-  rm -rf "${tmp_dir}"
   log_info "Binario instalado en ${BIN_PATH} (${tag_name})."
 }
 
@@ -173,6 +183,11 @@ ExecStart=${BIN_PATH}
 Restart=always
 RestartSec=5
 LimitNOFILE=65535
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+TasksMax=512
+UMask=0077
 
 [Install]
 WantedBy=multi-user.target
@@ -258,6 +273,8 @@ FIREBASE_URL=${FIREBASE_URL}
 FIREBASE_SECRET=${FIREBASE_SECRET}
 MASTER_ENCRYPTION_KEY=${MASTER_ENCRYPTION_KEY}
 MASTER_SIGNING_SECRET=${MASTER_SIGNING_SECRET}
+MASTER_ED25519_PRIV=${MASTER_ED25519_PRIV:-}
+MASTER_BACKUP_KEY=${MASTER_BACKUP_KEY:-}
 MASTER_API_TOKEN=${MASTER_API_TOKEN}
 MASTER_PUBLIC_URL=${MASTER_PUBLIC_URL}
 MASTER_DOMAIN=${MASTER_DOMAIN}
@@ -341,6 +358,7 @@ do_restore() {
 }
 
 do_status() {
+  load_existing_env
   systemctl status depwise-master.service --no-pager || true
   echo ""
   curl -fsSL "http://127.0.0.1:${PORT:-8080}/health" 2>/dev/null || true

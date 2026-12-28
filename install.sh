@@ -24,7 +24,7 @@ LICENSE_FILE="${CONF_DIR}/license.json"
 DATA_DIR="/var/lib/depwise"
 BIN_PATH="/usr/local/bin/depwise"
 MENU_LINK="/usr/local/bin/menu"
-LOG_FILE="/tmp/depwise-install.log"
+LOG_FILE="/var/log/depwise-install.log"
 DEFAULT_MASTER_URL="https://api.depwise.sbs"
 
 log_info()  { printf '  %s✔%s %s%s%s\n' "${C_GREEN}${C_BOLD}" "${C_RESET}" "${C_WHITE}" "$*" "${C_RESET}"; }
@@ -237,9 +237,25 @@ Environment="GOMEMLIMIT=48MiB" "GOGC=25"
 ExecStart=${BIN_PATH} monitor
 Restart=always
 RestartSec=3
+LimitNOFILE=65535
+PrivateTmp=true
+TasksMax=512
 
 [Install]
 WantedBy=multi-user.target
+EOF
+
+  cat > /etc/logrotate.d/depwise-xray <<EOF
+/var/log/xray/*.log {
+    daily
+    size 20M
+    rotate 3
+    missingok
+    notifempty
+    compress
+    delaycompress
+    copytruncate
+}
 EOF
 
   systemctl daemon-reload
@@ -261,6 +277,9 @@ Environment="GOMEMLIMIT=64MiB" "GOGC=25"
 ExecStart=${BIN_PATH} bot
 Restart=always
 RestartSec=5
+LimitNOFILE=65535
+PrivateTmp=true
+TasksMax=512
 
 [Install]
 WantedBy=multi-user.target
@@ -441,13 +460,16 @@ do_install() {
 
   # Phase 4: Download binary + SHA-256 verification
   print_phase 4 6 65 "Descargando e instalando binario (${bin_file})"
-  local tmp_dir hdr_file
+  local tmp_dir hdr_file curl_cfg
   tmp_dir="$(mktemp -d)"
+  trap 'rm -rf "${tmp_dir:-}"' EXIT
   hdr_file="${tmp_dir}/headers.txt"
+  curl_cfg="${tmp_dir}/.curl_auth"
+  (umask 077 && printf 'header = "Authorization: Bearer %s"\n' "${dl_token}" > "${curl_cfg}")
 
   run_step_quiet "Descargando ${bin_file} vía TLS privado" \
-    curl -fsSL -m 120 -D "${hdr_file}" -o "${tmp_dir}/${bin_file}" \
-    "${master_url}/api/v1/releases/download?file=${bin_file}&token=${dl_token}"
+    curl -fsSL -m 120 -K "${curl_cfg}" -D "${hdr_file}" -o "${tmp_dir}/${bin_file}" \
+    "${master_url}/api/v1/releases/download?file=${bin_file}"
 
   local expected_sha actual_sha
   expected_sha="$(grep -i '^x-checksum-sha256:' "${hdr_file}" | awk '{print $2}' | tr -d '\r\n' || true)"
@@ -531,9 +553,20 @@ do_uninstall() {
   require_root
   read -r -p "¿Desinstalar servicios Depwise de esta VPS? (escribe 'si'): " ans
   [[ "${ans}" == "si" ]] || exit 0
-  systemctl stop depwise-bot.service depwise-monitor.service bhttp.service 2>/dev/null || true
-  systemctl disable depwise-bot.service depwise-monitor.service bhttp.service 2>/dev/null || true
-  rm -f /etc/systemd/system/depwise-bot.service /etc/systemd/system/depwise-monitor.service /etc/systemd/system/bhttp.service
+  local units=(
+    depwise-bot.service
+    depwise-monitor.service
+    bhttp.service
+    h2relay.service
+    ssh-ws-internal.service
+    soardns.service
+  )
+  systemctl stop "${units[@]}" 2>/dev/null || true
+  systemctl disable "${units[@]}" 2>/dev/null || true
+  for u in "${units[@]}"; do
+    rm -f "/etc/systemd/system/${u}"
+  done
+  rm -f /etc/logrotate.d/depwise-xray
   rm -f "${BIN_PATH}" "${MENU_LINK}"
   rm -rf "${CONF_DIR}"
   sed -i '/DEPWISE_AUTO_PANEL/d' /root/.bashrc 2>/dev/null || true
